@@ -34,22 +34,24 @@ CAMPI_OBBLIGATORI = [
     "Livello Nocività Salute",
     "Livello Nocività Ambiente",
     "Decisione d'Acquisto",
+    "Note & Motivazione della Scelta",
 ]
 
+# Rubrica didattica: valorizza motivazione (25%), completezza (25%) e coerenza decisionale (25%).
+# Il prezzo della prima scelta NON penalizza mai il punteggio.
 RUBRICA = [  # (nome criterio, peso %, descrizione)
-    ("Completezza della schedatura", 20,
-     "Percentuale dei campi obbligatori compilati correttamente (anagrafica, INCI, valutazioni, decisione)."),
-    ("Capacità critica — scelta e alternative", 20,
-     "Frazione di prodotti con alternativa eco/healthy concretamente proposta (quando 'Sostituire') e con prezzo alternativa indicato."),
-    ("Qualità delle motivazioni", 15,
-     "Presenza e articolazione delle note/motivazioni: una scheda motivata mostra ricerca autonoma, non copia-incolla."),
-    ("Coerenza tecnica", 25,
-     "Allineamento tra livello di nocività e decisione d'acquisto: acquistare un prodotto 'Medio/Alto rischio' o scartarne uno 'Innocuo' senza spiegazione è una criticità."),
-    ("Ampiezza e varietà del lavoro", 20,
-     "Numero di prodotti schedati e diversità delle categorie coperte: un buon salone richiede visione d'insieme."),
+    ("Completezza della schedatura", 25,
+     "Compilazione accurata di tutti i campi obbligatori (anagrafica, prezzi, valutazioni salute/ambiente, decisione e note)."),
+    ("Qualità e profondità delle motivazioni", 25,
+     "Presenza, lunghezza e ricchezza tecnica delle note: premia l'argomentazione consapevole, anche in presenza di scelte controverse."),
+    ("Coerenza decisionale", 25,
+     "Allineamento tra profilo di nocività (salute/ambiente) e decisione d'acquisto: confermare prodotti rischiosi senza motivazione o scartare prodotti innocui penalizza il criterio."),
+    ("Capacità critica e ricerca alternative", 15,
+     "Individuazione concreta di alternative eco/healthy quando si sceglie 'Sostituire', indipendentemente dal prezzo della prima scelta."),
+    ("Ampiezza e varietà del lavoro", 10,
+     "Numero di prodotti schedati e diversità delle categorie/ambiti funzionali analizzati."),
 ]
 
-# Dizionario di riconoscimento famiglie chimiche / ingredienti INCI rilevanti per estetica e tricologia
 FAMIGLIE_INCI = {
     "Tensioattivi aggressivi (SLS / SLES)": {
         "patterns": ["sodium lauryl sulfate", "sodium laureth sulfate", "ammonium lauryl sulfate", "sls", "sles"],
@@ -107,7 +109,6 @@ FAMIGLIE_INCI = {
     },
 }
 
-# Parole chiave per generare automaticamente il "Genere / Tipologia d'uso" del prodotto
 GENERI_PRODOTTO = [
     ("Detersione & Struccaggio", ["detergente", "latte detergente", "acqua micellare", "struccante", "mousse", "gel detergente", "sapone", "bagnoschiuma", "docciaschiuma", "cleanser"]),
     ("Trattamento Viso (Creme, Sieri, Maschere)", ["crema viso", "siero", "maschera viso", "contorno occhi", "tonico", "idratante", "antiage", "anti-age", "esfoliante", "scrub", "peeling", "fluido viso"]),
@@ -143,15 +144,14 @@ def carica_csv(file) -> tuple:
 def clean_price(v):
     if pd.isna(v):
         return np.nan
-    s = str(v).replace("€", "").replace("\u00a0", " ").replace(" ", "")
-    s = re.sub(r"(\d)\.(\d{3}\b)", r"\1\2", s)
+    s = str(v).replace("€", "").replace(" ", " ").replace(" ", "")
+    s = re.sub(r"(\d)\.(\d{3})", r"", s)
     s = s.replace(",", ".")
     m = re.findall(r"\d+\.?\d*", s)
     return float(m[0]) if m else np.nan
 
 
 def trova_colonna_inci(df: pd.DataFrame) -> str | None:
-    """Individua automaticamente la colonna contenente INCI / ingredienti / componenti."""
     candidati = ["inci", "ingredienti", "componenti", "formulazione", "composizione", "sostanze"]
     for col in df.columns:
         c_low = str(col).lower()
@@ -161,7 +161,6 @@ def trova_colonna_inci(df: pd.DataFrame) -> str | None:
 
 
 def classifica_genere(row) -> str:
-    """Deduce il genere/ambito d'uso combinando Categoria Prodotto, Nome Prodotto e Note."""
     cat = str(row.get("Categoria Prodotto", "")).strip()
     testo = f"{cat} {row.get('Nome Prodotto', '')}".lower()
     for genere, keywords in GENERI_PRODOTTO:
@@ -173,13 +172,11 @@ def classifica_genere(row) -> str:
 
 
 def estrai_componenti_inci(testo_inci: str) -> list[str]:
-    """Pulisce e tokenizza una stringa INCI separata da virgole, punti e virgola o a capo."""
     if pd.isna(testo_inci):
         return []
     s = str(testo_inci)
     if s.strip().lower() in ("", "nan", "none", "-", "n.d.", "nd"):
         return []
-    # Rimuove eventuali parentesi esplicative tipo (Water) o [+/- CI 77891]
     s = re.sub(r"\([^)]*\)", "", s)
     s = re.sub(r"\[[^]]*\]", "", s)
     parti = re.split(r"[,;\n/]+", s)
@@ -193,7 +190,6 @@ def estrai_componenti_inci(testo_inci: str) -> list[str]:
 
 
 def rileva_famiglie_chimiche(testo_completo: str) -> list[str]:
-    """Identifica le famiglie chimiche rilevanti presenti nell'INCI o nelle note."""
     if not testo_completo:
         return []
     low = testo_completo.lower()
@@ -204,9 +200,64 @@ def rileva_famiglie_chimiche(testo_completo: str) -> list[str]:
     return trovate
 
 
+def analizza_coerenza_riga(row) -> tuple[bool, str, str]:
+    """
+    Analizza la coerenza decisionale del singolo prodotto.
+    Restituisce: (is_incoerente, tipologia_incoerenza, spiegazione_didattica)
+    Nota: il prezzo della prima scelta NON influisce mai sulla coerenza.
+    """
+    dec = str(row.get("Decisione d'Acquisto", "")).strip()
+    ns = row["noc_salute"]
+    na = row["noc_ambiente"]
+    mot_len = row["lunghezza_motivazione"]
+    ha_mot_ricca = mot_len >= 25
+
+    if dec == "Acquistare":
+        if ns >= 2 and na >= 2:
+            if ha_mot_ricca:
+                return (
+                    True,
+                    "Confermato prodotto ad alto impatto (Salute + Ambiente)",
+                    "Confermato 'Acquistare' nonostante nocività Medio/Alta sia per la salute sia per l'ambiente (presente motivazione da discutere).",
+                )
+            return (
+                True,
+                "Confermato prodotto ad alto impatto senza motivazione adeguata",
+                "Confermato 'Acquistare' nonostante nocività Medio/Alta per salute e ambiente e senza una giustificazione tecnica articolata.",
+            )
+        if ns >= 2:
+            return (
+                True,
+                "Confermato prodotto a rischio per la salute",
+                "Confermato 'Acquistare' nonostante livello di nocività salute Medio/Alto: contraddizione rispetto alla tutela di cliente/operatrice.",
+            )
+        if na >= 2:
+            return (
+                True,
+                "Confermato prodotto a rischio ambientale",
+                "Confermato 'Acquistare' nonostante nocività ambientale Medio/Alta (impatto su scarichi/ecosistema).",
+            )
+    elif "Sostituire" in dec:
+        if ns == 0 and na <= 0:
+            return (
+                True,
+                "Scartato prodotto Innocuo senza criticità",
+                "Scelto 'Sostituire con Alternativa' su un prodotto valutato Innocuo sia per la salute sia per l'ambiente.",
+            )
+        if ns == 1 and na <= 1 and mot_len <= 10:
+            return (
+                True,
+                "Sostituzione a Basso Rischio non motivata",
+                "Prodotto a Basso Rischio sostituito senza spiegare nelle note il motivo tecnico della scelta.",
+            )
+
+    return (False, "Coerente", "Decisione allineata al profilo di nocività rilevato.")
+
+
 def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
     df = df.copy()
     df["Gruppo"] = gruppo
+    # Il prezzo viene letto a fini statistici/descrittivi, ma NON entra mai nei punteggi di penalizzazione
     df["prezzo"] = df["Prezzo Stimato (€)"].apply(clean_price) if "Prezzo Stimato (€)" in df.columns else np.nan
     df["prezzo_alt"] = df["Prezzo Alternativa (€)"].apply(clean_price) if "Prezzo Alternativa (€)" in df.columns else np.nan
     df["noc_salute"] = df["Livello Nocività Salute"].map(NOC).fillna(-1)
@@ -216,13 +267,21 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
     df["risparmio"] = df["prezzo"] - df["prezzo_alt"]
     df.loc[df["risparmio"] < 0, "risparmio"] = 0
 
-    d = df["Decisione d'Acquisto"].astype(str).str.strip()
-    incoerente = (
-        (d.eq("Acquistare") & (df["noc_salute"] >= 2))
-        | (d.eq("Sostituire con Alternativa") & (df["noc_salute"] == 0))
-        | (d.eq("Acquistare") & (df["noc_ambiente"] >= 2))
-    )
-    df["incoerente"] = incoerente
+    # Completezza riga per riga
+    campi_presenti = [c for c in CAMPI_OBBLIGATORI if c in df.columns]
+    df["completezza_riga"] = df[campi_presenti].notna().mean(axis=1) * 100 if campi_presenti else 0.0
+
+    # Motivazioni: misuriamo presenza e articolazione
+    note_str = df["Note & Motivazione della Scelta"].fillna("").astype(str).str.strip()
+    df["lunghezza_motivazione"] = note_str.str.len()
+    df["ha_motivazione"] = df["lunghezza_motivazione"] > 10
+    df["motivazione_articolata"] = df["lunghezza_motivazione"] >= 35
+
+    # Analisi dettagliata della coerenza decisionale
+    res_coh = df.apply(analizza_coerenza_riga, axis=1)
+    df["incoerente"] = [r[0] for r in res_coh]
+    df["tipo_incoerenza"] = [r[1] for r in res_coh]
+    df["spiegazione_incoerenza"] = [r[2] for r in res_coh]
 
     # Classificazione per Genere di contenuto / ambito d'uso
     df["Genere Contenuto"] = df.apply(classifica_genere, axis=1)
@@ -233,7 +292,6 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
     if col_inci:
         df["lista_inci"] = df[col_inci].apply(estrai_componenti_inci)
     else:
-        # Fallback: prova a estrarre termini tecnici dalle note se manca la colonna INCI dedicata
         df["lista_inci"] = [[] for _ in range(len(df))]
 
     df["n_componenti"] = df["lista_inci"].apply(len)
@@ -242,7 +300,7 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
     testo_ricerca = (
         (df[col_inci].fillna("").astype(str) if col_inci else pd.Series("", index=df.index))
         + " "
-        + df["Note & Motivazione della Scelta"].fillna("").astype(str)
+        + note_str
     )
     df["famiglie_chimiche"] = testo_ricerca.apply(rileva_famiglie_chimiche)
     df["n_famiglie_critiche"] = df["famiglie_chimiche"].apply(
@@ -251,37 +309,56 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
 
     col_alt = "Alternativa Eco-Friendly & Healthy (Prodotto + Marca)"
     ha_alt = df[col_alt].notna() if col_alt in df.columns else pd.Series(False, index=df.index)
-    ha_mot = df["Note & Motivazione della Scelta"].notna()
-    df["ha_alternativa"] = ha_alt & (df["risparmio"].notna() | ha_alt)
-    df["ha_motivazione"] = ha_mot & (df["Note & Motivazione della Scelta"].astype(str).str.len() > 10)
+    df["ha_alternativa"] = ha_alt
     return df
 
 
 # ----------------------------------------------------------------------------
-# VALUTAZIONE DI PROCESSO (criteri, non prodotto)
+# VALUTAZIONE DI PROCESSO & BILANCIO DIDATTICO (POSITIVO VS DA MIGLIORARE)
 # ----------------------------------------------------------------------------
 def valuta_gruppo(df: pd.DataFrame) -> dict:
     n = len(df)
     if n == 0:
         return {}
-    comp = df[CAMPI_OBBLIGATORI].notna().mean().mean()
+
+    # 1. Completezza della schedatura (25%)
+    campi_presenti = [c for c in CAMPI_OBBLIGATORI if c in df.columns]
+    comp = df[campi_presenti].notna().mean().mean() if campi_presenti else 0.0
     score_comp = comp * 10
 
+    # 2. Qualità e profondità delle motivazioni (25%) — valorizza sia presenza sia ricchezza argomentativa
+    frac_mot = df["ha_motivazione"].mean()
+    frac_ricca = df["motivazione_articolata"].mean()
+    score_mot = min(10.0, (frac_mot * 0.65 + frac_ricca * 0.35) * 10 + (1.0 if frac_ricca >= 0.5 else 0.0))
+
+    # 3. Coerenza decisionale (25%)
+    # Se un prodotto ha un'incoerenza ma è accompagnato da una motivazione molto articolata (>=35 car.),
+    # l'impatto negativo viene attenuato del 35% per premiare il ragionamento esplicito.
+    penalita_coh = []
+    for _, r in df.iterrows():
+        if not r["incoerente"]:
+            penalita_coh.append(0.0)
+        elif r["motivazione_articolata"]:
+            penalita_coh.append(0.65)
+        else:
+            penalita_coh.append(1.0)
+    score_coh = max(0.0, (1.0 - np.mean(penalita_coh)) * 10)
+
+    # 4. Capacità critica e ricerca alternative (15%) — indipendente dal prezzo della prima scelta
     serve_sost = df["Decisione d'Acquisto"].astype(str).str.contains("Sostituire")
-    alt_ok = df.loc[serve_sost, "ha_alternativa"].mean() if serve_sost.any() else np.nan
+    alt_ok = df.loc[serve_sost, "ha_alternativa"].mean() if serve_sost.any() else 1.0
     alt_gen = df["ha_alternativa"].mean()
-    score_alt = (np.nanmean([alt_ok, alt_gen])) * 10 if not np.isnan(np.nanmean([alt_ok, alt_gen])) else 0
+    score_alt = (alt_ok * 0.8 + alt_gen * 0.2) * 10
 
-    score_mot = df["ha_motivazione"].mean() * 10
-    score_coh = (1 - df["incoerente"].mean()) * 10
-
+    # 5. Ampiezza e varietà del lavoro (10%)
     score_n = min(n / 12, 1) * 10
     n_cat = df["Categoria Prodotto"].nunique()
     score_cat = min(n_cat / 4, 1) * 10
     score_amp = (score_n + score_cat) / 2
 
-    punteggi = [score_comp, score_alt, score_mot, score_coh, score_amp]
+    punteggi = [score_comp, score_mot, score_coh, score_alt, score_amp]
     voto = sum(p * w / 100 for p, (_, w, _) in zip(punteggi, RUBRICA))
+
     return {
         "scores": punteggi,
         "voto": round(voto, 1),
@@ -290,36 +367,143 @@ def valuta_gruppo(df: pd.DataFrame) -> dict:
             "categorie": n_cat,
             "generi": df["Genere Contenuto"].nunique(),
             "completezza": round(comp * 100, 1),
-            "alt_dove_serve": f"{alt_ok*100:.0f}%" if serve_sost.any() and not pd.isna(alt_ok) else "n.d.",
-            "motivazioni": f"{df['ha_motivazione'].mean()*100:.0f}%",
+            "alt_dove_serve": f"{alt_ok*100:.0f}%" if serve_sost.any() else "100% (nessuna sost. richiesta)",
+            "motivazioni": f"{frac_mot*100:.0f}%",
+            "motivazioni_ricche": f"{frac_ricca*100:.0f}%",
             "incoerenze": int(df["incoerente"].sum()),
             "media_ingr": round(df["n_componenti"].mean(), 1),
         },
     }
 
 
+def genera_tabella_bilancio_didattico(df_g: pd.DataFrame, m: dict) -> pd.DataFrame:
+    """
+    Costruisce per il singolo gruppo una tabella comparativa a 2 colonne:
+    - Aspetti positivi (punti di forza valorizzati nella valutazione)
+    - Aspetti da migliorare (criticità che incidono negativamente sul punteggio)
+    """
+    positivi = []
+    migliorabili = []
+    d = m["dettagli"]
+    s = m["scores"]
+
+    # 1. Analisi Completezza
+    if d["completezza"] >= 90:
+        positivi.append(
+            f"📌 Completezza eccellente ({d['completezza']}%): quasi tutti i campi obbligatori sono stati compilati con ordine."
+        )
+    elif d["completezza"] >= 75:
+        positivi.append(
+            f"📌 Buona completezza generale ({d['completezza']}% dei campi obbligatori compilati)."
+        )
+    else:
+        migliorabili.append(
+            f"⚠️ Schedatura incompleta ({d['completezza']}%): mancano diversi campi obbligatori, elemento che penalizza direttamente il voto (peso 25%)."
+        )
+
+    # 2. Analisi Motivazioni
+    n_mot = int(df_g["ha_motivazione"].sum())
+    n_ricche = int(df_g["motivazione_articolata"].sum())
+    if n_ricche >= max(1, int(len(df_g) * 0.5)):
+        positivi.append(
+            f"✍️ Ottimo apparato argomentativo: {n_ricche}/{len(df_g)} schede presentano motivazioni tecniche articolate (≥35 caratteri), molto valorizzate nella rubrica (peso 25%)."
+        )
+    elif n_mot >= max(1, int(len(df_g) * 0.7)):
+        positivi.append(
+            f"✍️ Buona presenza di note esplicative ({n_mot}/{len(df_g)} prodotti motivati)."
+        )
+    else:
+        migliorabili.append(
+            f"⚠️ Motivazioni carenti o troppo sintetiche: solo {n_mot}/{len(df_g)} schede hanno una nota valida (>10 caratteri). Approfondire il 'perché' chimico/funzionale delle scelte."
+        )
+
+    # 3. Analisi Coerenza Decisionale
+    inc_df = df_g[df_g["incoerente"]]
+    if len(inc_df) == 0:
+        positivi.append(
+            "🎯 Piena coerenza decisionale (0 incoerenze): tutte le decisioni d'acquisto sono allineate alla nocività rilevata."
+        )
+    else:
+        esempi = []
+        for _, r in inc_df.head(3).iterrows():
+            esempi.append(f"«{r['Nome Prodotto']}» ({r['tipo_incoerenza']})")
+        extra = f" e altri {len(inc_df)-3}" if len(inc_df) > 3 else ""
+        migliorabili.append(
+            f"❌ Rilevate {len(inc_df)} incoerenze decisionali (peso 25%): "
+            + "; ".join(esempi)
+            + f"{extra}. Occorre rivedere la decisione o giustificarla tecnicamente."
+        )
+
+    # 4. Analisi Alternative Eco/Healthy
+    serve_sost = df_g["Decisione d'Acquisto"].astype(str).str.contains("Sostituire")
+    if serve_sost.any():
+        n_sost = int(serve_sost.sum())
+        n_alt_ok = int(df_g.loc[serve_sost, "ha_alternativa"].sum())
+        if n_alt_ok == n_sost:
+            positivi.append(
+                f"🌱 Ricerca alternative completa: proposta un'alternativa eco/healthy per tutti i {n_sost} prodotti da sostituire."
+            )
+        else:
+            migliorabili.append(
+                f"⚠️ Alternative mancanti: su {n_sost} prodotti da sostituire, solo {n_alt_ok} indicano concretamente l'alternativa eco/healthy."
+            )
+    else:
+        positivi.append(
+            "🌱 Nessuna sostituzione necessaria: i prodotti selezionati risultano coerenti con la conferma all'acquisto."
+        )
+
+    # 5. Analisi Ampiezza & Varietà + Riconoscimento INCI
+    if d["n_prodotti"] >= 12 and d["categorie"] >= 4:
+        positivi.append(
+            f"📦 Ottima ampiezza e varietà: {d['n_prodotti']} prodotti schedati distribuiti su {d['categorie']} categorie ({d['generi']} ambiti d'uso)."
+        )
+    elif d["n_prodotti"] < 10 or d["categorie"] < 3:
+        migliorabili.append(
+            f"⚠️ Campione ridotto: {d['n_prodotti']} prodotti su {d['categorie']} categorie (target consigliato: almeno 12 prodotti su 4+ categorie)."
+        )
+
+    if df_g["n_componenti"].sum() > 0:
+        positivi.append(
+            f"🧬 Analisi INCI documentata: rilevati in media {d['media_ingr']} componenti per prodotto."
+        )
+
+    if not positivi:
+        positivi.append("Avvio della schedatura completato; margine ampio di consolidamento su tutti i criteri.")
+    if not migliorabili:
+        migliorabili.append("Nessuna criticità strutturale rilevata: lavoro metodologicamente solido.")
+
+    max_len = max(len(positivi), len(migliorabili))
+    positivi += [""] * (max_len - len(positivi))
+    migliorabili += [""] * (max_len - len(migliorabili))
+
+    return pd.DataFrame({
+        "✅ Aspetti positivi (valorizzati nel voto)": positivi,
+        "🔧 Aspetti da migliorare (penalizzanti)": migliorabili,
+    })
+
+
 def giudizio_testuale(m: dict) -> str:
     s = m["scores"]
     note = []
-    if s[3] < 7:
+    if s[0] >= 8.5:
+        note.append("✅ Schedatura molto completa e ordinata.")
+    elif s[0] < 7:
+        note.append("⚠️ La completezza dei campi va migliorata.")
+
+    if s[1] >= 8:
+        note.append("✅ Motivazioni ben articolate e ricche di riferimenti tecnici.")
+    elif s[1] < 6:
+        note.append("⚠️ Le motivazioni sono troppo brevi o mancanti: vanno argomentate maggiormente.")
+
+    if s[2] < 7.5:
         note.append(
-            "⚠️ la coerenza tra nocività e decisione è il punto debole: "
-            "alcuni prodotti a rischio sono stati confermati senza motivazione, "
-            "oppure prodotti innocui scartati senza ragione tecnica."
+            "❌ Presenti incoerenze decisionali tra livello di nocività e scelta finale (acquistare prodotti rischiosi o scartare prodotti innocui)."
         )
     else:
-        note.append("✅ buona coerenza tecnica tra valutazione del rischio e decisione finale.")
-    if s[1] < 5:
-        note.append(
-            "Le alternative proposte sono poche o manca il prezzo di riferimento: "
-            "la ricerca di soluzioni eco/healthy va approfondita."
-        )
-    elif s[1] >= 8:
-        note.append("Ottima capacità di individuare alternative concrete, con prezzo di riferimento.")
-    if s[2] < 5:
-        note.append("Le motivazioni sono assenti o troppo vaghe: la scheda sembra compilata meccanicamente.")
-    if s[4] < 6:
-        note.append("L'assortimento schedato è poco ampio o poco diversificato per categoria.")
+        note.append("✅ Buona coerenza decisionale tra valutazione del rischio e scelta d'acquisto.")
+
+    if s[3] < 6:
+        note.append("Da completare l'indicazione delle alternative eco/healthy sui prodotti da sostituire.")
     return " ".join(note)
 
 
@@ -397,29 +581,90 @@ valutazioni = st.session_state["valutazioni"]
 gruppi = sorted(data["Gruppo"].unique())
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "📊 Panoramica",
+    "📊 Panoramica & Incoerenze",
     "🧪 Generi & Componenti INCI",
     "🧴 Esplora Prodotti",
     "⚖️ Confronto gruppi",
-    "🎓 Valutazione & rubrica",
+    "🎓 Valutazione & Bilancio Gruppi",
     "📖 Metodologia",
 ])
 
 # ============================================================================
-# TAB 1: PANORAMICA
+# TAB 1: PANORAMICA & FOCUS DIDATTICO SULLE INCOERENZE DECISIONALI
 # ============================================================================
 with tab1:
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Prodotti schedati", len(data))
     c2.metric("Gruppi", len(gruppi))
-    c3.metric("Prezzo medio", f"€ {data['prezzo'].mean():.2f}")
-    c4.metric(
-        "Risparmio medio potenziale",
-        f"€ {data['risparmio'].mean():.2f}",
-        help="Differenza media tra prodotto scartato e alternativa scelta, dove indicata",
+    c3.metric(
+        "Completezza media",
+        f"{data['completezza_riga'].mean():.0f}%",
+        help="Media dei campi obbligatori compilati su tutte le schede",
     )
-    n_acq = (data["Decisione d'Acquisto"] == "Acquistare").sum()
-    c5.metric("Confermati 'Acquistare'", f"{n_acq} ({n_acq/len(data)*100:.0f}%)")
+    c4.metric(
+        "Schede motivate",
+        f"{data['ha_motivazione'].mean()*100:.0f}%",
+        help="Percentuale di prodotti con motivazione > 10 caratteri",
+    )
+    n_inc_tot = int(data["incoerente"].sum())
+    c5.metric(
+        "Incoerenze decisionali",
+        f"{n_inc_tot} ({n_inc_tot/len(data)*100:.0f}%)",
+        delta=f"-{n_inc_tot} da discutere" if n_inc_tot > 0 else "0 criticità",
+        delta_color="inverse",
+    )
+
+    # SEZIONE CENTRALE DIDATTICA: FOCUS SULLE INCOERENZE DECISIONALI
+    st.subheader("🚨 Focus Didattico: Incoerenze Decisionali Rilevate")
+    st.caption(
+        "Questa sezione isola i casi in cui la decisione finale del gruppo ('Acquistare' o 'Sostituire') "
+        "contraddice la valutazione di nocività espressa dal gruppo stesso. Il prezzo della prima scelta non penalizza mai."
+    )
+
+    inc_all = data[data["incoerente"]].copy()
+    if len(inc_all):
+        ic_left, ic_right = st.columns([1, 1.6])
+        with ic_left:
+            tipi_inc = inc_all["tipo_incoerenza"].value_counts().reset_index()
+            tipi_inc.columns = ["Tipologia incoerenza", "Numero casi"]
+            fig_inc = px.bar(
+                tipi_inc,
+                x="Numero casi",
+                y="Tipologia incoerenza",
+                orientation="h",
+                color="Tipologia incoerenza",
+                title="Distribuzione delle incoerenze per tipologia",
+                color_discrete_sequence=px.colors.sequential.Reds_r,
+            )
+            fig_inc.update_layout(showlegend=False, yaxis={"categoryorder": "total ascending"})
+            st.plotly_chart(fig_inc, use_container_width=True)
+
+        with ic_right:
+            st.markdown("**Elenco analitico delle incoerenze da commentare in classe:**")
+            st.dataframe(
+                inc_all[
+                    [
+                        "Gruppo",
+                        "Nome Prodotto",
+                        "Livello Nocività Salute",
+                        "Livello Nocività Ambiente",
+                        "Decisione d'Acquisto",
+                        "tipo_incoerenza",
+                        "Note & Motivazione della Scelta",
+                    ]
+                ].rename(
+                    columns={
+                        "tipo_incoerenza": "Criticità rilevata",
+                        "Note & Motivazione della Scelta": "Motivazione scritta dal gruppo",
+                    }
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+    else:
+        st.success("🎉 Nessuna incoerenza decisionale rilevata in nessun gruppo! Tutte le scelte sono coerenti con i rischi individuati.")
+
+    st.divider()
 
     r1c1, r1c2 = st.columns(2)
     with r1c1:
@@ -480,89 +725,64 @@ with tab1:
         )
         st.plotly_chart(fig_mat, use_container_width=True)
 
-    st.subheader("⚠️ La pubblicità vs la realtà")
-    st.write(
-        "Prodotti di marca blasonata confermati ('Acquistare') ma con nocività "
-        "media/alta — esattamente ciò che la pubblicità non dice:"
+    st.subheader("💶 Confronto economico informativo (senza penalizzazione sul prezzo iniziale)")
+    st.caption(
+        "Dato puramente informativo per mostrare che un prodotto più sano non costa necessariamente di più "
+        "(il prezzo della prima scelta non incide sul voto)."
     )
-    critici = data[
-        (data["Decisione d'Acquisto"] == "Acquistare")
-        & ((data["noc_salute"] >= 2) | (data["noc_ambiente"] >= 2))
-    ]
-    if len(critici):
-        st.dataframe(
-            critici[
-                [
-                    "Gruppo",
-                    "Genere Contenuto",
-                    "Nome Prodotto",
-                    "Marca / Produttore",
-                    "prezzo",
-                    "Livello Nocività Salute",
-                    "Livello Nocività Ambiente",
-                ]
-            ].rename(columns={"prezzo": "Prezzo (€)"}),
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.success("Nessun caso: i gruppi sono stati coerenti nel non confermare prodotti a rischio. 👏")
-
-    st.subheader("💶 L'alternativa sana non costa di più")
     alt = data[data["risparmio"].notna() & (data["risparmio"] >= 0)]
     if len(alt):
         fig = px.histogram(
             alt,
             x="risparmio",
             nbins=15,
-            title=f"Risparmio per prodotto sostituito con alternativa eco/healthy "
+            title=f"Differenza economica tra prodotto sostituito e alternativa eco/healthy "
                   f"(media € {alt['risparmio'].mean():.2f})",
-            labels={"risparmio": "€ risparmiati per prodotto", "count": "n° prodotti"},
+            labels={"risparmio": "€ differenza per prodotto", "count": "n° prodotti"},
             color_discrete_sequence=["#2e7d32"],
         )
         st.plotly_chart(fig, use_container_width=True)
 
 # ============================================================================
-# TAB 2: GENERI DI CONTENUTO & STATISTICA COMPONENTI (NUOVA SEZIONE DIDATTICA)
+# TAB 2: GENERI DI CONTENUTO & STATISTICA COMPONENTI
 # ============================================================================
 with tab2:
     st.subheader("📦 Analisi per Genere di Contenuto (Ambito d'uso in salone)")
     st.caption(
         "Ogni prodotto viene ricondotto al suo ambito funzionale (detersione, tricologia, trattamento viso, "
-        "unghie, epilazione, ecc.) per confrontare profilo di rischio, prezzo medio e tasso di sostituzione."
+        "unghie, epilazione, ecc.) per confrontare profilo di rischio, qualità delle motivazioni e incoerenze."
     )
 
-    # Tabella riepilogativa per Genere di Contenuto
     gen_stats = (
         data.groupby("Genere Contenuto", as_index=False)
         .agg(
             Prodotti=("Nome Prodotto", "count"),
-            Prezzo_Medio=("prezzo", "mean"),
+            Completezza_Media=("completezza_riga", "mean"),
+            Perc_Motivate=("ha_motivazione", lambda s: s.mean() * 100),
             Noc_Salute_Media=("noc_salute", lambda s: s[s >= 0].mean() if (s >= 0).any() else np.nan),
             Noc_Ambiente_Media=("noc_ambiente", lambda s: s[s >= 0].mean() if (s >= 0).any() else np.nan),
-            Perc_Sostituire=("Decisione d'Acquisto", lambda s: (s.astype(str).str.contains("Sostituire")).mean() * 100),
             Incoerenze=("incoerente", "sum"),
         )
         .sort_values("Prodotti", ascending=False)
     )
 
-    g1, g2 = st.columns([1.2, 1])
+    g1, g2 = st.columns([1.25, 1])
     with g1:
         st.dataframe(
             gen_stats.rename(
                 columns={
                     "Genere Contenuto": "Genere / Ambito d'uso",
-                    "Prezzo_Medio": "Prezzo medio (€)",
+                    "Completezza_Media": "Completezza %",
+                    "Perc_Motivate": "% Motivate",
                     "Noc_Salute_Media": "Indice Noc. Salute (0-3)",
                     "Noc_Ambiente_Media": "Indice Noc. Ambiente (0-3)",
-                    "Perc_Sostituire": "% da Sostituire",
                 }
             ).style.format(
                 {
-                    "Prezzo medio (€)": "€ {:.2f}",
+                    "Completezza %": "{:.0f}%",
+                    "% Motivate": "{:.0f}%",
                     "Indice Noc. Salute (0-3)": "{:.2f}",
                     "Indice Noc. Ambiente (0-3)": "{:.2f}",
-                    "% da Sostituire": "{:.0f}%",
                 },
                 na_rep="n.d.",
             ),
@@ -584,7 +804,6 @@ with tab2:
         )
         st.plotly_chart(fig_treemap, use_container_width=True)
 
-    # Grafico a barre raggruppate: Decisioni per Genere di contenuto
     dec_gen = (
         data.groupby(["Genere Contenuto", "Decisione d'Acquisto"])
         .size()
@@ -605,9 +824,6 @@ with tab2:
 
     st.divider()
 
-    # ------------------------------------------------------------------------
-    # CLASSIFICA & STATISTICA DEI COMPONENTI INCI E FAMIGLIE CHIMICHE
-    # ------------------------------------------------------------------------
     st.subheader("🧬 Classifica & Statistica dei Componenti (INCI & Famiglie Chimiche)")
 
     col_inci_rilevata = data["_col_inci_usata"].iloc[0]
@@ -616,12 +832,9 @@ with tab2:
     else:
         st.warning(
             "Nel CSV non è stata trovata una colonna esplicita intitolata 'INCI' o 'Ingredienti'. "
-            "L'analisi delle famiglie chimiche sta comunque scansionando le **Note & Motivazioni**; "
-            "per avere anche la classifica puntuale dei singoli ingredienti INCI, assicurati che nel Google Sheet "
-            "sia presente una colonna chiamata 'INCI' o 'Ingredienti'."
+            "L'analisi delle famiglie chimiche scansiona comunque le **Note & Motivazioni**."
         )
 
-    # 1. Statistica sulle Famiglie Chimiche Funzionali / Critiche
     st.markdown("#### 1 · Classifica delle Famiglie Chimiche rilevate nei prodotti")
     fam_rows = []
     for nome_fam, info in FAMIGLIE_INCI.items():
@@ -662,7 +875,6 @@ with tab2:
     else:
         st.info("Nessuna famiglia chimica standard rilevata nei campi INCI o Note dei file caricati.")
 
-    # 2. Classifica Top Componenti INCI singoli (se presenti nella colonna INCI)
     tutti_ingr = [ing for sub in data["lista_inci"] for ing in sub]
     if tutti_ingr:
         st.markdown("#### 2 · Top Componenti INCI più frequenti (Classifica assoluta e profilo di rischio)")
@@ -720,7 +932,7 @@ with tab3:
     fil_gruppo = f1.multiselect("Gruppo", gruppi, default=gruppi)
     fil_genere = f2.multiselect("Genere di contenuto", sorted(data["Genere Contenuto"].unique()))
     fil_dec = f3.multiselect("Decisione", data["Decisione d'Acquisto"].dropna().unique())
-    fil_noc = f4.multiselect("Nocività salute", data["Livello Nocività Salute"].dropna().unique())
+    solo_inc = f4.checkbox("🚨 Mostra solo incoerenze decisionali", value=False)
 
     cerca_ingr = st.text_input(
         "🔎 Filtra per ingrediente, marca o parola chiave (es. 'dimethicone', 'paraben', 'shampoo', 'aloe')",
@@ -732,14 +944,11 @@ with tab3:
         df_f = df_f[df_f["Genere Contenuto"].isin(fil_genere)]
     if fil_dec:
         df_f = df_f[df_f["Decisione d'Acquisto"].isin(fil_dec)]
-    if fil_noc:
-        df_f = df_f[df_f["Livello Nocività Salute"].isin(fil_noc)]
+    if solo_inc:
+        df_f = df_f[df_f["incoerente"]]
     if cerca_ingr.strip():
         q = cerca_ingr.strip().lower()
-        mask_q = df_f.apply(
-            lambda r: q in str(r.to_dict()).lower(),
-            axis=1,
-        )
+        mask_q = df_f.apply(lambda r: q in str(r.to_dict()).lower(), axis=1)
         df_f = df_f[mask_q]
 
     df_f["Famiglie Chimiche Rilevate"] = df_f["famiglie_chimiche"].apply(
@@ -751,19 +960,22 @@ with tab3:
         "Genere Contenuto",
         "Nome Prodotto",
         "Marca / Produttore",
-        "Categoria Prodotto",
-        "prezzo",
         "Livello Nocività Salute",
         "Livello Nocività Ambiente",
-        "Famiglie Chimiche Rilevate",
         "Decisione d'Acquisto",
-        "Alternativa Eco-Friendly & Healthy (Prodotto + Marca)",
-        "prezzo_alt",
         "incoerente",
+        "tipo_incoerenza",
+        "Note & Motivazione della Scelta",
+        "Alternativa Eco-Friendly & Healthy (Prodotto + Marca)",
     ]
     cols = [c for c in cols if c in df_f.columns]
     st.dataframe(
-        df_f[cols].rename(columns={"prezzo": "Prezzo (€)", "prezzo_alt": "Prezzo alt. (€)"}),
+        df_f[cols].rename(
+            columns={
+                "incoerente": "Incoerente?",
+                "tipo_incoerenza": "Esito Coerenza",
+            }
+        ),
         use_container_width=True,
         hide_index=True,
     )
@@ -774,40 +986,42 @@ with tab3:
         "text/csv",
     )
 
-    # Scheda ispezione rapida del singolo prodotto (ottima per discussione alla LIM)
     st.divider()
     st.markdown("#### 🔬 Scheda di approfondimento singolo prodotto (uso didattico alla LIM)")
     if len(df_f):
         opzioni_prod = [
-            f"[{r['Gruppo']}] {r['Nome Prodotto']} — {r['Marca / Produttore']}"
+            f"[{r['Gruppo']}] {r['Nome Prodotto']} — {r['Marca / Produttore']} {'🚨' if r['incoerente'] else '✅'}"
             for _, r in df_f.iterrows()
         ]
         scelta = st.selectbox("Seleziona un prodotto per visualizzare la scheda completa:", opzioni_prod)
         idx_scelto = opzioni_prod.index(scelta)
         riga = df_f.iloc[idx_scelto]
 
-        sc1, sc2, sc3 = st.columns([1.2, 1.2, 1])
+        sc1, sc2, sc3 = st.columns([1.2, 1.3, 1])
         with sc1:
             st.markdown(f"**Prodotto:** {riga.get('Nome Prodotto', '—')}")
             st.markdown(f"**Marca:** {riga.get('Marca / Produttore', '—')}")
             st.markdown(f"**Genere / Ambito:** {riga.get('Genere Contenuto', '—')}")
-            st.markdown(f"**Prezzo stimato:** € {riga['prezzo']:.2f}" if pd.notna(riga["prezzo"]) else "**Prezzo stimato:** n.d.")
+            st.markdown(f"**Completezza scheda:** {riga['completezza_riga']:.0f}%")
             dec_val = riga.get("Decisione d'Acquisto", "—")
             st.markdown(f"**Decisione gruppo:** `{dec_val}`")
             if riga["incoerente"]:
-                st.error("⚠️ Segnalata incoerenza tecnica tra nocività e decisione d'acquisto.")
+                st.error(f"🚨 **Incoerenza decisionale:** {riga['spiegazione_incoerenza']}")
+            else:
+                st.success("✅ **Decisione coerente** con il profilo di rischio rilevato.")
         with sc2:
             st.markdown(f"**Nocività Salute:** {riga.get('Livello Nocività Salute', '—')}")
             st.markdown(f"**Nocività Ambiente:** {riga.get('Livello Nocività Ambiente', '—')}")
             st.markdown(f"**Famiglie chimiche rilevate:** {riga['Famiglie Chimiche Rilevate']}")
-            st.markdown(f"**Note & Motivazione del gruppo:** {riga.get('Note & Motivazione della Scelta', 'Nessuna nota')}")
+            st.markdown(f"**Note & Motivazione ({riga['lunghezza_motivazione']} car.):**")
+            st.info(riga.get("Note & Motivazione della Scelta", "Nessuna nota inserita"))
         with sc3:
             alt_nome = riga.get("Alternativa Eco-Friendly & Healthy (Prodotto + Marca)", "Nessuna")
             st.markdown(f"**Alternativa proposta:** {alt_nome if pd.notna(alt_nome) else 'Nessuna'}")
+            if pd.notna(riga["prezzo"]):
+                st.markdown(f"**Prezzo prima scelta (solo info):** € {riga['prezzo']:.2f}")
             if pd.notna(riga["prezzo_alt"]):
                 st.markdown(f"**Prezzo alternativa:** € {riga['prezzo_alt']:.2f}")
-            if pd.notna(riga["risparmio"]) and riga["risparmio"] > 0:
-                st.success(f"Risparmio potenziale: € {riga['risparmio']:.2f}")
 
         col_i = riga["_col_inci_usata"]
         if col_i != "Nessuna colonna INCI" and pd.notna(riga.get(col_i)):
@@ -818,21 +1032,21 @@ with tab3:
 # TAB 4: CONFRONTO GRUPPI
 # ============================================================================
 with tab4:
-    st.subheader("Indicatori di processo per gruppo")
+    st.subheader("Indicatori di processo per gruppo (senza penalizzazione sul prezzo iniziale)")
     righe = []
     for g in gruppi:
         m = valutazioni[g]
         righe.append(
             {
                 "Gruppo": g,
+                "Voto (/10)": m["voto"],
                 "Prodotti": m["dettagli"]["n_prodotti"],
-                "Categorie": m["dettagli"]["categorie"],
-                "Generi d'uso": m["dettagli"]["generi"],
                 "Completezza %": m["dettagli"]["completezza"],
-                "Coerenza tecnica (1-10)": round(m["scores"][3], 1),
-                "Alternativa dove serve": m["dettagli"]["alt_dove_serve"],
-                "Motivazioni": m["dettagli"]["motivazioni"],
+                "Schede Motivate": m["dettagli"]["motivazioni"],
+                "Motivazioni Articolate": m["dettagli"]["motivazioni_ricche"],
+                "Coerenza (0-10)": round(m["scores"][2], 1),
                 "Incoerenze": m["dettagli"]["incoerenze"],
+                "Alternative dove serve": m["dettagli"]["alt_dove_serve"],
             }
         )
     df_ind = pd.DataFrame(righe).set_index("Gruppo")
@@ -840,12 +1054,38 @@ with tab4:
 
     r2c1, r2c2 = st.columns(2)
     with r2c1:
-        medio = data.groupby("Gruppo")["prezzo"].mean().reset_index()
-        fig = px.bar(medio, x="Gruppo", y="prezzo", color="Gruppo", title="Prezzo medio per gruppo", labels={"prezzo": "€"})
+        comp_mot = pd.DataFrame(
+            [
+                {
+                    "Gruppo": g,
+                    "Completezza (0-10)": round(valutazioni[g]["scores"][0], 1),
+                    "Motivazioni (0-10)": round(valutazioni[g]["scores"][1], 1),
+                    "Coerenza (0-10)": round(valutazioni[g]["scores"][2], 1),
+                }
+                for g in gruppi
+            ]
+        ).melt(id_vars="Gruppo", var_name="Pilastro didattico", value_name="Punteggio")
+        fig = px.bar(
+            comp_mot,
+            x="Gruppo",
+            y="Punteggio",
+            color="Pilastro didattico",
+            barmode="group",
+            range_y=[0, 10],
+            title="Confronto sui 3 pilastri chiave: Completezza, Motivazioni e Coerenza",
+        )
         st.plotly_chart(fig, use_container_width=True)
+
     with r2c2:
         dec_g = data.groupby(["Gruppo", "Decisione d'Acquisto"]).size().reset_index(name="n")
-        fig = px.bar(dec_g, x="Gruppo", y="n", color="Decisione d'Acquisto", title="Decisioni per gruppo", barmode="stack")
+        fig = px.bar(
+            dec_g,
+            x="Gruppo",
+            y="n",
+            color="Decisione d'Acquisto",
+            title="Decisioni d'acquisto per gruppo",
+            barmode="stack",
+        )
         st.plotly_chart(fig, use_container_width=True)
 
     st.subheader("Radar dei criteri di valutazione")
@@ -864,35 +1104,62 @@ with tab4:
     st.plotly_chart(fig, use_container_width=True)
 
 # ============================================================================
-# TAB 5: VALUTAZIONE & RUBRICA
+# TAB 5: VALUTAZIONE, BILANCIO POSITIVO/MIGLIORABILE & RUBRICA
 # ============================================================================
 with tab5:
     st.subheader(
-        "🎓 Valutazione di processo — NON giudichiamo i prodotti scelti, "
-        "giudichiamo il metodo con cui sono stati scelti"
+        "🎓 Valutazione didattica di processo — Bilancio Punti di Forza vs Aree di Miglioramento"
     )
-    st.caption("Pesi della rubrica dichiarati e modificabili nel codice (lista RUBRICA in cima al file).")
-    for nome, peso, desc in RUBRICA:
-        st.write(f"**{nome} — peso {peso}%**: {desc}")
+    st.info(
+        "💡 **Principio di equità:** il prezzo d'acquisto della prima scelta **non influisce mai negativamente** sul voto. "
+        "La valutazione premia la **completezza della schedatura (25%)**, la **qualità delle motivazioni (25%)** "
+        "e la **coerenza decisionale (25%)**."
+    )
+
+    with st.expander("Visualizza i pesi della Rubrica di Valutazione"):
+        for nome, peso, desc in RUBRICA:
+            st.write(f"**{nome} — peso {peso}%**: {desc}")
 
     st.divider()
     for g in gruppi:
         m = valutazioni[g]
-        with st.expander(f"**{g} — voto di processo: {m['voto']}/10**", expanded=True):
-            c1, c2, c3 = st.columns([1, 2, 2])
-            c1.metric("Voto", f"{m['voto']} / 10")
-            with c2:
+        df_g = data[data["Gruppo"] == g]
+        with st.expander(f"**{g} — Voto di processo: {m['voto']} / 10** (Incoerenze: {m['dettagli']['incoerenze']})", expanded=True):
+            c_left, c_right = st.columns([1, 2.2])
+            with c_left:
+                st.metric("Voto proposto", f"{m['voto']} / 10")
                 df_v = pd.DataFrame(
                     {
                         "Criterio": [r[0] for r in RUBRICA],
-                        "Punteggio (0-10)": [round(s, 1) for s in m["scores"]],
+                        "Voto (0-10)": [round(s, 1) for s in m["scores"]],
                         "Peso %": [r[1] for r in RUBRICA],
                     }
                 )
                 st.dataframe(df_v, hide_index=True, use_container_width=True)
-            with c3:
-                st.write("**Giudizio critico automatico**")
-                st.write(giudizio_testuale(m))
+                st.caption(giudizio_testuale(m))
+
+            with c_right:
+                st.markdown(f"#### 📋 Bilancio didattico — {g}")
+                df_bilancio = genera_tabella_bilancio_didattico(df_g, m)
+                st.table(df_bilancio)
+
+                # Dettaglio puntuale delle eventuali incoerenze del gruppo per discussione diretta
+                inc_g = df_g[df_g["incoerente"]]
+                if len(inc_g):
+                    st.markdown("**Dettaglio incoerenze decisionali da rivedere con il gruppo:**")
+                    st.dataframe(
+                        inc_g[
+                            [
+                                "Nome Prodotto",
+                                "Livello Nocività Salute",
+                                "Livello Nocività Ambiente",
+                                "Decisione d'Acquisto",
+                                "spiegazione_incoerenza",
+                            ]
+                        ].rename(columns={"spiegazione_incoerenza": "Spiegazione didattica"}),
+                        hide_index=True,
+                        use_container_width=True,
+                    )
 
     st.divider()
     st.subheader("Riepilogo per il registro")
@@ -901,8 +1168,10 @@ with tab5:
             {
                 "Gruppo": g,
                 "Voto di processo (/10)": valutazioni[g]["voto"],
-                "Prodotti": valutazioni[g]["dettagli"]["n_prodotti"],
+                "Completezza %": valutazioni[g]["dettagli"]["completezza"],
+                "Motivazioni %": valutazioni[g]["dettagli"]["motivazioni"],
                 "Incoerenze": valutazioni[g]["dettagli"]["incoerenze"],
+                "Prodotti": valutazioni[g]["dettagli"]["n_prodotti"],
             }
             for g in gruppi
         ]
@@ -920,27 +1189,13 @@ with tab5:
 # ============================================================================
 with tab6:
     st.markdown("""
-### Perché questa valutazione è equa
-Il voto **non dipende** dai prodotti scelti: un gruppo che scheda solo prodotti
-"Acquistare" ma con schede complete, motivate e coerenti ottiene un buon voto;
-un gruppo che ne scarta tanti ma a caso (prodotti innocui scartati senza motivo)
-viene penalizzato. Si valuta il **processo**, non la fortuna della scelta.
-
-### Novità didattiche integrate
-- **Classificazione per Genere di Contenuto**: raggruppa i cosmetici per ambito d'uso reale in salone (Detersione, Trattamento Viso, Tricologia, Corpo, Unghie, Epilazione, Solari, Make-up) incrociando prezzo medio, nocività salute/ambiente e percentuale di sostituzione.
-- **Analisi Chimica & Statistica Componenti INCI**: riconosce automaticamente 9 famiglie chimiche chiave della cosmetologia professionale (tensioattivi solfati, siliconi, petrolati, parabeni, cessori di formaldeide, PEG, allergeni del profumo, attivi funzionali AHA/BHA/vitamine e lipidi vegetali eudermici) ed elabora una classifica statistica dei singoli ingredienti più ricorrenti.
-- **Matrice Salute vs Ambiente**: permette di discutere la differenza tra sicurezza dermatologica per cliente/operatrice e impatto ecologico dello scarico in acque reflue.
-
-### Criteri di elaborazione della rubrica
-- **Coerenza tecnica**: un prodotto valutato "Medio/Alto rischio" per salute o ambiente
-  e poi confermato con "Acquistare" (senza motivazione specifica) è un'incoerenza;
-  allo stesso modo scartare un prodotto "Innocuo" senza ragione tecnica.
-- **Risparmio potenziale**: differenza tra prezzo del prodotto e prezzo dell'alternativa
-  proposta, troncato a zero se l'alternativa costa di più (l'alternativa sana non è
-  sempre la più economica, e va bene così).
-- **Completezza**: frazione dei campi obbligatori compilati su tutte le schede.
-- Le motivazioni si considerano presenti se superano i 10 caratteri: incentiva
-  note articolate, non segnaposto.
+### Principi didattici della valutazione
+1. **Neutralità rispetto al prezzo della prima scelta**: scegliere un prodotto costoso (o economico) come prodotto di partenza non comporta alcuna penalizzazione. Il prezzo viene rilevato solo a titolo informativo.
+2. **Centralità di Completezza (25%), Motivazione (25%) e Coerenza Decisionale (25%)**:
+   - **Completezza**: ogni scheda deve riportare tutti i dati anagrafici, valutativi e decisionali richiesti.
+   - **Motivazione**: vengono premiate le note articolate (≥35 caratteri) che dimostrano capacità di analisi critica dell'INCI e delle funzioni del prodotto. Se un gruppo compie una scelta controversa ma la giustifica in modo approfondito, la penalizzazione viene attenuata.
+   - **Coerenza decisionale**: confermare con *"Acquistare"* un prodotto classificato *Medio/Alto Rischio* (salute o ambiente) oppure scartare un prodotto *Innocuo* senza motivo rappresenta un'incoerenza didattica evidenziata sia nella panoramica sia nella scheda del singolo gruppo.
+3. **Bilancio formativo per ogni gruppo**: per ciascun gruppo viene generata automaticamente una tabella che distingue ciò che è stato svolto correttamente (**Aspetti positivi**) da ciò che abbassa il punteggio e va migliorato (**Aspetti da migliorare**).
 
 ### Note sulla privacy
 I CSV non contengono nomi degli studenti: si valutano i gruppi (Gruppo 1, 2, ...).
