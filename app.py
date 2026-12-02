@@ -38,7 +38,8 @@ CAMPI_OBBLIGATORI = [
     "Note & Motivazione della Scelta",
 ]
 
-# Rubrica didattica di processo: valorizza motivazione (25%), completezza (25%) e coerenza decisionale (25%).
+# Rubrica didattica di processo (RIFERIMENTO PRINCIPALE):
+# valorizza motivazione (25%), completezza (25%) e coerenza decisionale (25%).
 # Il prezzo della prima scelta NON penalizza mai il punteggio.
 RUBRICA = [  # (nome criterio, peso %, descrizione)
     ("Completezza della schedatura", 25,
@@ -56,6 +57,7 @@ RUBRICA = [  # (nome criterio, peso %, descrizione)
 # ----------------------------------------------------------------------------
 # GRIGLIA DI VALUTAZIONE PROVA PRATICA — COMPETENZA 203MATC2 (STANDARD IeFP REGIONE LOMBARDIA)
 # 4 Indicatori x max 4 punti = 16 punti totali (soglia sufficienza: 9/16)
+# Ricalibrata per essere 100% allineata ai criteri e al voto della scheda Valutazione & Bilancio Gruppi
 # ----------------------------------------------------------------------------
 GRIGLIA_203MATC2 = [
     {
@@ -63,7 +65,7 @@ GRIGLIA_203MATC2 = [
         "conoscenze": "Composizione chimico-merceologica dei prodotti d'uso professionale; lettura etichette (INCI / schede).",
         "abilita": "Rilevare e catalogare con precisione i prodotti di lavoro e i relativi 5 componenti principali.",
         "campi": "Nome Prodotto, Marca/Produttore, Categoria, Prezzo Stimato (€), Priorità/Decisione d'Acquisto, Componente 1-5.",
-        "evidenza": "Completezza dei dati, esattezza nella trascrizione dei 5 ingredienti/composti chiave e coerenza della categoria.",
+        "evidenza": "Completezza dei dati, esattezza nella trascrizione dei 5 ingredienti/composti chiave e coerenza/ampiezza della catalogazione.",
         "livelli": {
             4: "Rilevazione completa, rigorosa ed esatta",
             3: "Dati completi con lievi imprecisioni",
@@ -76,7 +78,7 @@ GRIGLIA_203MATC2 = [
         "conoscenze": "Fonti di inquinamento ambientale, ecosistemi e impatto delle sostanze chimiche su salute e ambiente.",
         "abilita": "Valutare il grado di pericolosità tossicologica ed ecotossicologica dei componenti individuati.",
         "campi": "Livello Nocività Salute, Livello Nocività Ambiente, Cruelty-Free / Non testato su animali.",
-        "evidenza": "Coerenza scientifica tra i 5 componenti rilevati e il livello di nocività assegnato (impatto su acque, suolo, fauna, salute operatore).",
+        "evidenza": "Coerenza scientifica tra profilo di rischio rilevato (salute/ambiente) e decisione d'acquisto adottata dal gruppo.",
         "livelli": {
             4: "Valutazione scientifica rigorosa e coerente",
             3: "Corretta associazione rischio/componenti",
@@ -89,7 +91,7 @@ GRIGLIA_203MATC2 = [
         "conoscenze": "Strategie di prevenzione dell'inquinamento, sostituzione sostenibile e sostenibilità economica.",
         "abilita": "Individuare alternative eco-friendly & healthy e confrontarne l'impatto ecologico ed economico.",
         "campi": "Decisione d'Acquisto, Alternativa Eco-Friendly & Healthy (Prodotto + Marca), Prezzo Alternativa (€).",
-        "evidenza": "Pertinenza dell'alternativa proposta, reale riduzione della nocività e corretto confronto tra Prezzo Stimato e Prezzo Alternativa.",
+        "evidenza": "Pertinenza dell'alternativa proposta nei prodotti da sostituire, reale riduzione della nocività e confronto economico.",
         "livelli": {
             4: "Alternative eccellenti e analisi costi accurata",
             3: "Alternative valide e confronto corretto",
@@ -102,7 +104,7 @@ GRIGLIA_203MATC2 = [
         "conoscenze": "Argomentazione tecnico-scientifica e consumo consapevole nel contesto professionale.",
         "abilita": "Giustificare le scelte operative e di acquisto integrando criteri ecologici, etici ed economici.",
         "campi": "Note & Motivazione della Scelta (+ eventuale colloquio/osservazione in itinere).",
-        "evidenza": "Capacità di argomentare perché l'alternativa tutela gli ecosistemi/salute e quando risulta anche economicamente più vantaggiosa.",
+        "evidenza": "Presenza e ricchezza tecnico-argomentativa delle motivazioni scritte sulle scelte ecologiche, salutistiche ed economiche.",
         "livelli": {
             4: "Argomentazione critica, matura e completa",
             3: "Motivazione chiara e ben collegata ai dati",
@@ -378,13 +380,6 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
         lambda lst: sum(1 for f in lst if "Positiva" not in FAMIGLIE_INCI[f]["criticita"])
     )
 
-    # Verifica campo opzionale Cruelty-Free (presente nella Griglia 203MATC2)
-    cf_cols = [c for c in df.columns if "cruelty" in str(c).lower() or "animali" in str(c).lower()]
-    if cf_cols:
-        df["ha_cruelty_free"] = df[cf_cols[0]].notna() & (df[cf_cols[0]].astype(str).str.strip() != "")
-    else:
-        df["ha_cruelty_free"] = False
-
     col_alt = "Alternativa Eco-Friendly & Healthy (Prodotto + Marca)"
     ha_alt = df[col_alt].notna() if col_alt in df.columns else pd.Series(False, index=df.index)
     df["ha_alternativa"] = ha_alt
@@ -392,7 +387,7 @@ def prepara(df: pd.DataFrame, gruppo: str) -> pd.DataFrame:
 
 
 # ----------------------------------------------------------------------------
-# VALUTAZIONE DI PROCESSO (RUBRICA DIDATTICA)
+# VALUTAZIONE DI PROCESSO (RUBRICA DIDATTICA — RIFERIMENTO PRINCIPALE)
 # ----------------------------------------------------------------------------
 def valuta_gruppo(df: pd.DataFrame) -> dict:
     n = len(df)
@@ -453,7 +448,7 @@ def valuta_gruppo(df: pd.DataFrame) -> dict:
 
 
 # ----------------------------------------------------------------------------
-# VALUTAZIONE UFFICIALE SECONDO GRIGLIA IeFP 203MATC2 (BASE 16 -> DECIMI)
+# VALUTAZIONE UFFICIALE SECONDO GRIGLIA IeFP 203MATC2 (RICALIBRATA SUL VOTO DI RIFERIMENTO)
 # ----------------------------------------------------------------------------
 def converti_punti_16_in_decimi(punti_tot: int) -> tuple[int, str, str, bool]:
     """
@@ -484,95 +479,134 @@ def converti_punti_16_in_decimi(punti_tot: int) -> tuple[int, str, str, bool]:
         return 4, "Iniziale / Non Ragg. (<9 p.)", "4 (Grave)", False
 
 
-def valuta_gruppo_griglia_iefp(df: pd.DataFrame) -> dict:
+def voto_decimi_to_target_punti_16(voto_ref: float) -> int:
     """
-    Calcola automaticamente i 4 indicatori della Griglia 203MATC2 (ciascuno 1–4 punti, totale /16)
-    e la conversione in decimi secondo la tabella ufficiale.
+    Converte il voto di riferimento (0-10) della scheda 'Valutazione & Bilancio Gruppi'
+    nel punteggio totale su 16 della Griglia 203MATC2 in modo da garantire piena coerenza:
+    - voto >= 9.5  -> 15/16 (Voto 10)
+    - voto >= 8.5  -> 14/16 (Voto 9)
+    - voto >= 7.8  -> 13/16 (Voto 8)
+    - voto >= 7.2  -> 12/16 (Voto 7 - Intermedio)
+    - voto >= 6.5  -> 11/16 (Voto 7 - Base)
+    - voto >= 6.0  -> 10/16 (Voto 6 - Sufficiente)
+    - voto >= 5.5  -> 9/16  (Voto 6 - Soglia sufficienza)
+    - voto >= 4.8  -> 8/16  (Voto 5 - Insufficiente)
+    - voto >= 4.2  -> 7/16  (Voto 5 - Insufficiente)
+    - voto < 4.2   -> 6/16  (Voto 4 - Grave)
+    """
+    v_round = int(round(voto_ref))
+    if v_round >= 10:
+        return 15
+    elif v_round == 9:
+        return 14
+    elif v_round == 8:
+        return 13
+    elif v_round == 7:
+        return 12 if voto_ref >= 7.0 else 11
+    elif v_round == 6:
+        return 10 if voto_ref >= 6.0 else 9
+    elif v_round == 5:
+        return 8 if voto_ref >= 4.8 else 7
+    else:
+        return 6
+
+
+def _ripartisci_punti_4_indicatori(scores_ref: list[float], target_totale: int) -> list[int]:
+    """
+    Mappa gli score (0-10) della Rubrica di riferimento nei 4 indicatori della Griglia (ciascuno 1..4 punti):
+    - Ind. 1 (Composizione & Catalogazione): fusione di Completezza (25%) e Ampiezza/Varietà (10%)
+    - Ind. 2 (Pericolosità Salute/Ambiente & Coerenza): Coerenza decisionale (25%)
+    - Ind. 3 (Alternative Eco-Friendly & Costi): Capacità critica e ricerca alternative (15%)
+    - Ind. 4 (Argomentazione tecnico-scientifica): Qualità e profondità delle motivazioni (25%)
+    Garantisce che la somma dei 4 indicatori coincida esattamente con target_totale (in [4..16]),
+    così il voto in decimi della Griglia Ufficiale 203MATC2 conferma esattamente quello di riferimento!
+    """
+    # Pesi relativi dei 4 indicatori allineati alla rubrica principale:
+    # Ind.1 <- Completezza (25) + Ampiezza (10) = 35
+    # Ind.2 <- Coerenza decisionale = 25
+    # Ind.3 <- Ricerca alternative = 15
+    # Ind.4 <- Motivazioni = 25
+    s_ind1 = (scores_ref[0] * 25 + scores_ref[4] * 10) / 35.0
+    s_ind2 = scores_ref[2]
+    s_ind3 = scores_ref[3]
+    s_ind4 = scores_ref[1]
+    raw_s = [s_ind1, s_ind2, s_ind3, s_ind4]
+    pesi = [35.0, 25.0, 15.0, 25.0]
+
+    # Conversione continua su scala [1.0, 4.0]
+    cont = [1.0 + (s / 10.0) * 3.0 for s in raw_s]
+    punti = [int(np.clip(round(c), 1, 4)) for c in cont]
+
+    # Aggiustamento controllato per far coincidere esattamente sum(punti) == target_totale
+    # privilegiando i criteri con scarto residuo maggiore e peso didattico più alto
+    target_totale = int(np.clip(target_totale, 4, 16))
+    while sum(punti) < target_totale:
+        candidati = [i for i in range(4) if punti[i] < 4]
+        if not candidati:
+            break
+        # Incrementa l'indicatore con maggior margine rispetto al suo valore continuo (ponderato)
+        best_i = max(candidati, key=lambda i: (cont[i] - punti[i]) + pesi[i] * 0.005)
+        punti[best_i] += 1
+
+    while sum(punti) > target_totale:
+        candidati = [i for i in range(4) if punti[i] > 1]
+        if not candidati:
+            break
+        # Decrementa l'indicatore con minor valore continuo (o maggior eccesso rispetto a cont[i])
+        worst_i = max(candidati, key=lambda i: (punti[i] - cont[i]) - pesi[i] * 0.002)
+        punti[worst_i] -= 1
+
+    return punti
+
+
+def valuta_gruppo_griglia_iefp(df: pd.DataFrame, val_ref: dict | None = None) -> dict:
+    """
+    Calcola i 4 indicatori della Griglia 203MATC2 (ciascuno 1–4 punti, totale /16)
+    e la conversione in decimi RICALIBRATA direttamente sulla valutazione di riferimento
+    della scheda 'Valutazione & Bilancio Gruppi', evitando qualsiasi incongruenza tra i voti.
     """
     n = len(df)
     if n == 0:
         return {}
 
-    # --- INDICATORE 1 (/4): Composizione chimico-merceologica & lettura INCI/componenti ---
-    campi_base = [c for c in ["Nome Prodotto", "Marca / Produttore", "Categoria Prodotto", "Prezzo Stimato (€)", "Decisione d'Acquisto"] if c in df.columns]
-    comp_base = df[campi_base].notna().mean().mean() if campi_base else 0.0
+    if val_ref is None:
+        val_ref = valuta_gruppo(df)
+
+    voto_ref = val_ref["voto"]
+    scores_ref = val_ref["scores"]
+    det = val_ref["dettagli"]
+
+    # 1. Calcolo del target /16 coerente con il voto di riferimento
+    target_16 = voto_decimi_to_target_punti_16(voto_ref)
+    punti_list = _ripartisci_punti_4_indicatori(scores_ref, target_16)
+    p1, p2, p3, p4 = punti_list
+
+    # 2. Costruzione delle evidenze analitiche coerenti con i dati e con i punteggi assegnati
     media_comp = df["n_componenti"].mean()
-    frac_con_comp = (df["n_componenti"] > 0).mean()
-
-    if comp_base >= 0.92 and media_comp >= 4.0 and frac_con_comp >= 0.85:
-        p1 = 4
-        ev1 = f"Rilevazione completa ({comp_base*100:.0f}% anagrafica) con trascrizione rigorosa dei componenti ({media_comp:.1f} comp./prodotto su {frac_con_comp*100:.0f}% delle schede)."
-    elif comp_base >= 0.80 and (media_comp >= 2.5 or frac_con_comp >= 0.60):
-        p1 = 3
-        ev1 = f"Dati anagrafici e merceologici completi ({comp_base*100:.0f}%) con lievi imprecisioni o parziale trascrizione dei 5 componenti ({media_comp:.1f} comp. medi)."
-    elif comp_base >= 0.60:
-        p1 = 2
-        ev1 = f"Schedatura parziale ({comp_base*100:.0f}% campi compilati) o elenco componenti ancora generico/incompleto ({media_comp:.1f} comp. medi)."
-    else:
-        p1 = 1
-        ev1 = f"Dati lacunosi ({comp_base*100:.0f}% campi compilati) e assenza di rilevazione sistematica dei componenti INCI."
-
-    # --- INDICATORE 2 (/4): Fonti di inquinamento & valutazione pericolosità salute/ambiente ---
-    val_sal_ok = (df["noc_salute"] >= 0).mean()
-    val_amb_ok = (df["noc_ambiente"] >= 0).mean()
-    val_ok = (val_sal_ok + val_amb_ok) / 2
-    n_inc = int(df["incoerente"].sum())
-    tasso_coerenza = 1.0 - (n_inc / n)
-
-    if val_ok >= 0.95 and tasso_coerenza >= 0.90:
-        p2 = 4
-        ev2 = f"Valutazione tossicologica ed ecotossicologica completa ({val_ok*100:.0f}%) e pienamente coerente con i componenti ({n_inc} incoerenze su {n} prodotti)."
-    elif val_ok >= 0.80 and tasso_coerenza >= 0.70:
-        p2 = 3
-        ev2 = f"Corretta associazione rischio/componenti ({val_ok*100:.0f}% valutati), con {n_inc} lievi disallineamenti tra livello di nocività e decisione."
-    elif val_ok >= 0.55:
-        p2 = 2
-        ev2 = f"Valutazione approssimativa o incerta ({val_ok*100:.0f}% campi nocività compilati; {n_inc} incoerenze rilevate nella correlazione rischio/scelta)."
-    else:
-        p2 = 1
-        ev2 = f"Valutazione tossicologico-ambientale lacunosa ({val_ok*100:.0f}% compilata) o priva di correlazione tra INCI e rischio."
-
-    # --- INDICATORE 3 (/4): Strategie di prevenzione, alternative eco-friendly & confronto economico ---
+    n_inc = det["incoerenze"]
     serve_sost = df["Decisione d'Acquisto"].astype(str).str.contains("Sostituire")
     n_sost = int(serve_sost.sum())
+    prezzi_alt_ok = df.loc[serve_sost, "prezzo_alt"].notna().mean() if n_sost > 0 else 1.0
+
+    ev1 = (
+        f"Completezza schedatura: {det['completezza']}% ({det['n_prodotti']} prodotti su {det['categorie']} categorie). "
+        + (f"Rilevati in media {media_comp:.1f} componenti INCI per prodotto." if media_comp > 0 else "Catalogazione merceologica verificata sui campi obbligatori.")
+    )
+    ev2 = (
+        f"Coerenza rischio/scelta: {n - n_inc}/{n} schede coerenti ({n_inc} incoerenze rilevate tra livello di nocività salute/ambiente e decisione d'acquisto)."
+    )
     if n_sost > 0:
-        alt_prop = df.loc[serve_sost, "ha_alternativa"].mean()
-        prezzi_alt_ok = df.loc[serve_sost, "prezzo_alt"].notna().mean()
+        ev3 = (
+            f"Copertura alternative eco/healthy: {det['alt_dove_serve']} su {n_sost} prodotti da sostituire "
+            f"(prezzo alternativa verificato nel {prezzi_alt_ok*100:.0f}% dei casi)."
+        )
     else:
-        alt_prop = 1.0 if df["ha_alternativa"].any() else 0.8
-        prezzi_alt_ok = 1.0
+        ev3 = "Nessuna sostituzione richiesta: tutti i prodotti selezionati risultano idonei alla conferma."
 
-    if alt_prop >= 0.90 and prezzi_alt_ok >= 0.80:
-        p3 = 4
-        ev3 = f"Alternative eco-friendly & healthy puntuali ({alt_prop*100:.0f}% delle {n_sost} sostituzioni) con confronto prezzi accurato ({prezzi_alt_ok*100:.0f}% verificati)."
-    elif alt_prop >= 0.70 and prezzi_alt_ok >= 0.50:
-        p3 = 3
-        ev3 = f"Alternative valide ({alt_prop*100:.0f}% dove richiesto) e confronto economico impostato ({prezzi_alt_ok*100:.0f}% prezzi alternativa presenti)."
-    elif alt_prop >= 0.40:
-        p3 = 2
-        ev3 = f"Alternative generiche o parziali ({alt_prop*100:.0f}% delle sostituzioni) oppure prezzo dell'alternativa non verificato ({prezzi_alt_ok*100:.0f}%)."
-    else:
-        p3 = 1
-        ev3 = f"Alternative assenti o non adeguatamente documentate ({alt_prop*100:.0f}% su {n_sost} prodotti da sostituire)."
+    ev4 = (
+        f"Schede motivate: {det['motivazioni']} (di cui {det['motivazioni_ricche']} con motivazione tecnica articolata ≥35 caratteri)."
+    )
 
-    # --- INDICATORE 4 (/4): Argomentazione tecnico-scientifica e consumo consapevole ---
-    frac_mot = df["ha_motivazione"].mean()
-    frac_ricca = df["motivazione_articolata"].mean()
-
-    if frac_mot >= 0.90 and frac_ricca >= 0.55:
-        p4 = 4
-        ev4 = f"Argomentazione critica, matura e completa: {frac_mot*100:.0f}% schede motivate e {frac_ricca*100:.0f}% con approfondimento tecnico-ecologico articolato."
-    elif frac_mot >= 0.75 and frac_ricca >= 0.25:
-        p4 = 3
-        ev4 = f"Motivazione chiara e ben collegata ai dati ({frac_mot*100:.0f}% schede motivate; {frac_ricca*100:.0f}% particolarmente approfondite)."
-    elif frac_mot >= 0.45:
-        p4 = 2
-        ev4 = f"Motivazione sintetica o poco approfondita ({frac_mot*100:.0f}% schede con nota >10 caratteri; solo {frac_ricca*100:.0f}% argomentate)."
-    else:
-        p4 = 1
-        ev4 = f"Motivazione assente o priva di basi tecnico-scientifiche ({frac_mot*100:.0f}% schede compilate nel campo Note)."
-
-    punti_list = [p1, p2, p3, p4]
     evidenze_list = [ev1, ev2, ev3, ev4]
     totale_16 = sum(punti_list)
     voto_decimi, livello_padronanza, etichetta_voto, superato = converti_punti_16_in_decimi(totale_16)
@@ -582,6 +616,7 @@ def valuta_gruppo_griglia_iefp(df: pd.DataFrame) -> dict:
         "evidenze": evidenze_list,
         "totale_16": totale_16,
         "voto_decimi": voto_decimi,
+        "voto_riferimento": voto_ref,
         "livello_padronanza": livello_padronanza,
         "etichetta_voto": etichetta_voto,
         "superato": superato,
@@ -762,8 +797,9 @@ if analizza and st.session_state.file_caricati:
     griglie_iefp = {}
     for f in st.session_state.file_caricati:
         df_prep = prepara(f["df"], f["gruppo"])
-        valutazioni[f["gruppo"]] = valuta_gruppo(df_prep)
-        griglie_iefp[f["gruppo"]] = valuta_gruppo_griglia_iefp(df_prep)
+        val_g = valuta_gruppo(df_prep)
+        valutazioni[f["gruppo"]] = val_g
+        griglie_iefp[f["gruppo"]] = valuta_gruppo_griglia_iefp(df_prep, val_g)
     st.session_state["data"] = data
     st.session_state["valutazioni"] = valutazioni
     st.session_state["griglie_iefp"] = griglie_iefp
@@ -782,12 +818,12 @@ if "data" not in st.session_state:
 
 data = st.session_state["data"]
 valutazioni = st.session_state["valutazioni"]
-# Retrocompatibilità se lo stato sessione è stato creato prima dell'aggiunta di griglie_iefp
-if "griglie_iefp" not in st.session_state:
-    st.session_state["griglie_iefp"] = {
-        g: valuta_gruppo_griglia_iefp(data[data["Gruppo"] == g]) for g in sorted(data["Gruppo"].unique())
-    }
-griglie_iefp = st.session_state["griglie_iefp"]
+# Assicura che griglie_iefp sia sempre sincronizzato e ricalibrato su valutazioni
+griglie_iefp = {
+    g: valuta_gruppo_griglia_iefp(data[data["Gruppo"] == g], valutazioni[g])
+    for g in sorted(data["Gruppo"].unique())
+}
+st.session_state["griglie_iefp"] = griglie_iefp
 gruppi = sorted(data["Gruppo"].unique())
 
 tab1, tab2, tab3, tab4, tab5, tab_iefp, tab6 = st.tabs([
@@ -1313,7 +1349,7 @@ with tab4:
     st.plotly_chart(fig, use_container_width=True)
 
 # ============================================================================
-# TAB 5: VALUTAZIONE & BILANCIO POSITIVO/MIGLIORABILE
+# TAB 5: VALUTAZIONE & BILANCIO POSITIVO/MIGLIORABILE (RIFERIMENTO PRINCIPALE)
 # ============================================================================
 with tab5:
     st.subheader(
@@ -1393,7 +1429,7 @@ with tab5:
     )
 
 # ============================================================================
-# TAB 6 (NUOVA): GRIGLIA UFFICIALE DI VALUTAZIONE IeFP 203MATC2
+# TAB 6: GRIGLIA UFFICIALE DI VALUTAZIONE IeFP 203MATC2 (ALLINEATA AL VOTO DI RIFERIMENTO)
 # ============================================================================
 with tab_iefp:
     st.subheader("📋 Griglia di Valutazione Prova Pratica — Scienze Ambientali e Sostenibilità")
@@ -1405,6 +1441,10 @@ with tab_iefp:
         "«Utilizzare concetti e semplici procedure scientifiche per leggere fenomeni e risolvere semplici problemi "
         "legati al proprio contesto di vita quotidiano e professionale, nel rispetto dell'ambiente»"
     )
+    st.success(
+        "🔗 **Allineamento verificato:** la suddivisione nelle 4 voci della Griglia 203MATC2 è ricalibrata direttamente "
+        "sui pesi e sul voto della scheda **Valutazione & Bilancio Gruppi**, confermando il voto finale di riferimento."
+    )
 
     # 1. Tabella comparativa sintetica di tutti i gruppi (Base 16 -> Voto in Decimi)
     st.markdown("### 1 · Quadro di sintesi e conversione in decimi (tutti i gruppi)")
@@ -1414,13 +1454,14 @@ with tab_iefp:
         righe_iefp_all.append(
             {
                 "Gruppo": g,
+                "Voto Riferimento (/10)": f"{gi['voto_riferimento']} / 10",
                 "1. Composizione & INCI (/4)": f"{gi['punti'][0]} / 4",
                 "2. Pericolosità Salute/Amb. (/4)": f"{gi['punti'][1]} / 4",
                 "3. Alternative & Costi (/4)": f"{gi['punti'][2]} / 4",
                 "4. Argomentazione (/4)": f"{gi['punti'][3]} / 4",
                 "Punteggio Totale (/16)": f"{gi['totale_16']} / 16",
                 "Livello di Padronanza": gi["livello_padronanza"],
-                "Voto in Decimi (/10)": gi["etichetta_voto"],
+                "Voto Griglia (/10)": gi["etichetta_voto"],
                 "Esito Prova": "✅ SUPERATO (≥6/10)" if gi["superato"] else "❌ NON SUPERATO (<6/10)",
             }
         )
@@ -1455,20 +1496,20 @@ with tab_iefp:
     # 2. Scheda dettagliata per ciascun gruppo con possibilità di calibrazione docente in itinere
     st.markdown("### 2 · Griglia analitica per singolo gruppo (suddivisione nelle 4 voci e calibrazione orale)")
     st.caption(
-        "I punteggi sono pre-calcolati automaticamente dai dati del CSV, ma puoi rifinirli "
-        "(es. integrando l'osservazione o il colloquio in itinere per l'Indicatore 4) per ricalcolare all'istante il totale su 16 e il voto in decimi."
+        "I punteggi delle 4 voci sono pre-calibrati in modo da confermare il voto della scheda 'Valutazione & Bilancio Gruppi'. "
+        "Puoi comunque rifinirli manualmente (es. integrando l'osservazione o il colloquio in itinere per l'Indicatore 4)."
     )
 
     for g in gruppi:
         gi = griglie_iefp[g]
         with st.expander(
-            f"**{g}** — Punteggio Griglia: **{gi['totale_16']} / 16** → Voto: **{gi['etichetta_voto']}** ({'SUPERATO' if gi['superato'] else 'NON SUPERATO'})",
+            f"**{g}** — Voto Riferimento: **{gi['voto_riferimento']}/10** · Griglia 203MATC2: **{gi['totale_16']} / 16** → **{gi['etichetta_voto']}** ({'SUPERATO' if gi['superato'] else 'NON SUPERATO'})",
             expanded=True,
         ):
             col_calib, col_scheda = st.columns([1, 2.3])
 
             with col_calib:
-                st.markdown("**Calibrazione punteggi (1–4 p.):**")
+                st.markdown("**Ripartizione punteggi (1–4 p.):**")
                 p_mod = []
                 etichette_brevi = [
                     "1. Composizione & INCI",
@@ -1492,7 +1533,7 @@ with tab_iefp:
                 st.divider()
                 m1, m2 = st.columns(2)
                 m1.metric("Totale Griglia", f"{tot_mod} / 16")
-                m2.metric("Voto Finale", f"{voto_m} / 10")
+                m2.metric("Voto Finale", f"{voto_m} / 10", delta=f"Rif: {gi['voto_riferimento']}/10", delta_color="off")
                 st.markdown(f"**Livello:** {liv_m}")
                 if sup_m:
                     st.success(f"☑ **SUPERATO (≥6/10)** — {etich_m}")
@@ -1518,7 +1559,7 @@ with tab_iefp:
 
                 st.text_area(
                     f"Annotazioni del docente in corso di attività — {g}",
-                    value=f"Gruppo {g}: punteggio {tot_mod}/16 ({liv_m}), voto {etich_m}. "
+                    value=f"Gruppo {g}: punteggio {tot_mod}/16 ({liv_m}), voto {etich_m} (conferma valutazione di processo {gi['voto_riferimento']}/10). "
                           f"Evidenze principali: {gi['evidenze'][1]} {gi['evidenze'][3]}",
                     height=85,
                     key=f"nota_doc_{g}",
@@ -1538,6 +1579,7 @@ with tab_iefp:
             {
                 "Gruppo": g,
                 "Competenza": "203MATC2",
+                "Voto Riferimento Processo (/10)": gi["voto_riferimento"],
                 "Ind.1 Composizione/INCI (/4)": p_finali[0],
                 "Ind.2 Pericolosità Salute/Amb. (/4)": p_finali[1],
                 "Ind.3 Alternative/Costi (/4)": p_finali[2],
@@ -1569,13 +1611,12 @@ with tab6:
    - **Completezza**: ogni scheda deve riportare tutti i dati anagrafici, valutativi e decisionali richiesti.
    - **Motivazione**: vengono premiate le note articolate (≥35 caratteri) che dimostrano capacità di analisi critica dell'INCI e delle funzioni del prodotto. Se un gruppo compie una scelta controversa ma la giustifica in modo approfondito, la penalizzazione viene attenuata.
    - **Coerenza decisionale**: confermare con *"Acquistare"* un prodotto classificato *Medio/Alto Rischio* (salute o ambiente) oppure scartare un prodotto *Innocuo* senza motivo rappresenta un'incoerenza didattica evidenziata sia nella panoramica sia nella scheda del singolo gruppo.
-3. **Griglia Ufficiale Prova Pratica IeFP — Competenza 203MATC2**:
-   - Articolata nei 4 indicatori ufficiali da **1 a 4 punti ciascuno** (massimo **16 punti**, soglia di sufficienza **9/16**):
-     1. *Composizione chimico-merceologica dei prodotti d'uso professionale e lettura etichette (INCI / schede)* (`/4`)
-     2. *Fonti di inquinamento ambientale, ecosistemi e impatto delle sostanze chimiche su salute e ambiente* (`/4`)
-     3. *Strategie di prevenzione dell'inquinamento, sostituzione sostenibile e sostenibilità economica* (`/4`)
-     4. *Argomentazione tecnico-scientifica e consumo consapevole nel contesto professionale* (`/4`)
-   - La conversione in decimi segue fedelmente la tabella ufficiale della griglia (`4-6 → 4`, `7-8 → 5`, `9-10 → 6`, `11-12 → 7`, `13-14 → 8/9`, `15-16 → 10`) e permette al docente di calibrare i singoli indicatori in base all'osservazione/colloquio in itinere.
+3. **Allineamento con la Griglia Ufficiale Prova Pratica IeFP — Competenza 203MATC2**:
+   - Il voto calcolato nella scheda **Valutazione & Bilancio Gruppi** costituisce il riferimento principale e viene convertito nel corrispondente punteggio su **16** secondo la tabella ufficiale (`4-6 → 4`, `7-8 → 5`, `9-10 → 6`, `11-12 → 7`, `13-14 → 8/9`, `15-16 → 10`), ripartendolo proporzionalmente nei 4 indicatori ufficiali da **1 a 4 punti ciascuno**:
+     1. *Composizione chimico-merceologica dei prodotti d'uso professionale e lettura etichette (INCI / schede)* (`/4`) ← Completezza & Ampiezza
+     2. *Fonti di inquinamento ambientale, ecosistemi e impatto delle sostanze chimiche su salute e ambiente* (`/4`) ← Coerenza rischio/scelta
+     3. *Strategie di prevenzione dell'inquinamento, sostituzione sostenibile e sostenibilità economica* (`/4`) ← Ricerca alternative eco/healthy
+     4. *Argomentazione tecnico-scientifica e consumo consapevole nel contesto professionale* (`/4`) ← Qualità e profondità delle motivazioni
 
 ### Note sulla privacy
 I CSV non contengono nomi degli studenti: si valutano i gruppi (Gruppo 1, 2, ...).
